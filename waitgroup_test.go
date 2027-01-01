@@ -61,6 +61,64 @@ func TestWaitGroup(t *testing.T) {
 		require.Equal(t, count.Load(), int64(100))
 	})
 
+	t.Run("reused after recovered panic", func(t *testing.T) {
+		t.Parallel()
+		var wg congo.WaitGroup
+		wg.Go(func() {
+			panic("first batch")
+		})
+		require.NotNil(t, wg.WaitAndRecover())
+
+		var count atomic.Int64
+		wg.Go(func() {
+			count.Add(1)
+		})
+		require.Nil(t, wg.WaitAndRecover())
+		require.Equal(t, int64(1), count.Load())
+	})
+
+	t.Run("reused after propagated panic", func(t *testing.T) {
+		t.Parallel()
+		var wg congo.WaitGroup
+		wg.Go(func() {
+			panic("first batch")
+		})
+		require.Panics(t, wg.Wait)
+
+		var count atomic.Int64
+		wg.Go(func() {
+			count.Add(1)
+		})
+		require.NotPanics(t, wg.Wait)
+		require.Equal(t, int64(1), count.Load())
+	})
+
+	t.Run("concurrent waits after panic", func(t *testing.T) {
+		t.Parallel()
+		var wg congo.WaitGroup
+		wg.Go(func() {
+			panic("first batch")
+		})
+
+		const waiters = 8
+		start := make(chan struct{})
+		results := make(chan bool, waiters)
+		for i := 0; i < waiters; i++ {
+			go func() {
+				<-start
+				results <- wg.WaitAndRecover() != nil
+			}()
+		}
+		close(start)
+
+		recovered := false
+		for i := 0; i < waiters; i++ {
+			gotPanic := <-results
+			recovered = recovered || gotPanic
+		}
+		require.True(t, recovered)
+	})
+
 	t.Run("panic", func(t *testing.T) {
 		t.Parallel()
 

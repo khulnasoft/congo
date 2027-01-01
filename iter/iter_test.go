@@ -3,6 +3,7 @@ package iter_test
 import (
 	"fmt"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -40,6 +41,31 @@ func TestIterator(t *testing.T) {
 		iterator.ForEachIdx([]int{1, 2, 3}, func(i int, t *int) {})
 
 		require.Equal(t, iterator.MaxGoroutines, 999)
+	})
+
+	t.Run("safe for concurrent reuse", func(t *testing.T) {
+		t.Parallel()
+
+		iterator := iter.Iterator[int]{MaxGoroutines: 3}
+		inputs := make([][]int, 4)
+		var wg sync.WaitGroup
+		for i := range inputs {
+			inputs[i] = make([]int, 20)
+			wg.Add(1)
+			go func(input []int) {
+				defer wg.Done()
+				iterator.ForEachIdx(input, func(i int, value *int) {
+					*value = i
+				})
+			}(inputs[i])
+		}
+		wg.Wait()
+
+		for _, input := range inputs {
+			for i, value := range input {
+				require.Equal(t, i, value)
+			}
+		}
 	})
 
 	t.Run("allows more than defaultMaxGoroutines() concurrent tasks", func(t *testing.T) {
@@ -86,6 +112,28 @@ func TestForEachIdx(t *testing.T) {
 		require.NotPanics(t, f)
 	})
 
+	t.Run("empty with custom limit", func(t *testing.T) {
+		t.Parallel()
+
+		called := false
+		iterator := iter.Iterator[int]{MaxGoroutines: 8}
+		require.NotPanics(t, func() {
+			iterator.ForEachIdx(nil, func(i int, val *int) {
+				called = true
+			})
+		})
+		require.False(t, called)
+	})
+
+	t.Run("negative limit panics", func(t *testing.T) {
+		t.Parallel()
+
+		iterator := iter.Iterator[int]{MaxGoroutines: -1}
+		require.PanicsWithValue(t, "iter: MaxGoroutines must be non-negative", func() {
+			iterator.ForEachIdx([]int{1}, func(i int, val *int) {})
+		})
+	})
+
 	t.Run("panic is propagated", func(t *testing.T) {
 		t.Parallel()
 		f := func() {
@@ -117,6 +165,19 @@ func TestForEachIdx(t *testing.T) {
 			expected[i] = i
 		}
 		require.Equal(t, expected, ints)
+	})
+
+	t.Run("visits each index exactly once", func(t *testing.T) {
+		t.Parallel()
+
+		visits := make([]atomic.Int32, 100)
+		iterator := iter.Iterator[int]{MaxGoroutines: 4}
+		iterator.ForEachIdx(make([]int, len(visits)), func(i int, val *int) {
+			visits[i].Add(1)
+		})
+		for i := range visits {
+			require.EqualValues(t, 1, visits[i].Load(), "index %d", i)
+		}
 	})
 }
 

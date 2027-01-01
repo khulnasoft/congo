@@ -54,6 +54,30 @@ func TestStream(t *testing.T) {
 		require.Equal(t, []int{0, 2, 4, 6, 8}, res)
 	})
 
+	t.Run("reuse after wait", func(t *testing.T) {
+		t.Parallel()
+		s := stream.New().WithMaxGoroutines(2)
+		var res []int
+
+		for i := 0; i < 2; i++ {
+			i := i
+			s.Go(func() stream.Callback {
+				return func() { res = append(res, i) }
+			})
+		}
+		s.Wait()
+
+		for i := 2; i < 4; i++ {
+			i := i
+			s.Go(func() stream.Callback {
+				return func() { res = append(res, i) }
+			})
+		}
+		s.Wait()
+
+		require.Equal(t, []int{0, 1, 2, 3}, res)
+	})
+
 	t.Run("nil callback", func(t *testing.T) {
 		t.Parallel()
 		s := stream.New()

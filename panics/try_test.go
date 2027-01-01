@@ -32,4 +32,12 @@ func TestTry(t *testing.T) {
 		recovered := panics.Try(func() {})
 		require.Nil(t, recovered)
 	})
+
+	t.Run("nil function panics", func(t *testing.T) {
+		t.Parallel()
+
+		recovered := panics.Try(nil)
+		require.NotNil(t, recovered)
+		require.NotNil(t, recovered.Value)
+	})
 }

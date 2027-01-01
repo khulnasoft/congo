@@ -20,7 +20,8 @@ type Iterator[T any] struct {
 	// MaxGoroutines controls the maximum number of goroutines
 	// to use on this Iterator's methods.
 	//
-	// If unset, MaxGoroutines defaults to runtime.GOMAXPROCS(0).
+	// A value of 0 defaults to runtime.GOMAXPROCS(0). Negative values
+	// are invalid.
 	MaxGoroutines int
 }
 
@@ -28,6 +29,8 @@ type Iterator[T any] struct {
 //
 // It is safe to mutate the input parameter, which makes it
 // possible to map in place.
+// The callback may run concurrently and out of order; synchronize
+// access to shared state.
 //
 // ForEach always uses at most runtime.GOMAXPROCS goroutines.
 // It takes roughly 2µs to start up the goroutines and adds
@@ -41,6 +44,8 @@ func ForEach[T any](input []T, f func(*T)) { Iterator[T]{}.ForEach(input, f) }
 //
 // It is safe to mutate the input parameter, which makes it
 // possible to map in place.
+// The callback may run concurrently and out of order; synchronize
+// access to shared state.
 //
 // It takes roughly 2µs to start up the goroutines and adds
 // an overhead of roughly 50ns per element of input.
@@ -51,18 +56,28 @@ func (iter Iterator[T]) ForEach(input []T, f func(*T)) {
 }
 
 // ForEachIdx is the same as ForEach except it also provides the
-// index of the element to the callback.
+// index of the element to the callback. The callback may run concurrently
+// and out of order; synchronize access to shared state.
 func ForEachIdx[T any](input []T, f func(int, *T)) { Iterator[T]{}.ForEachIdx(input, f) }
 
 // ForEachIdx is the same as ForEach except it also provides the
-// index of the element to the callback.
+// index of the element to the callback. The callback may run concurrently
+// and out of order; synchronize access to shared state.
 func (iter Iterator[T]) ForEachIdx(input []T, f func(int, *T)) {
+	if iter.MaxGoroutines < 0 {
+		panic("iter: MaxGoroutines must be non-negative")
+	}
+
+	numInput := len(input)
+	if numInput == 0 {
+		return
+	}
+
 	if iter.MaxGoroutines == 0 {
 		// iter is a value receiver and is hence safe to mutate
 		iter.MaxGoroutines = defaultMaxGoroutines()
 	}
 
-	numInput := len(input)
 	if iter.MaxGoroutines > numInput {
 		// No more concurrent tasks than the number of input items.
 		iter.MaxGoroutines = numInput

@@ -10,28 +10,37 @@ import (
 // Catcher is used to catch panics. You can execute a function with Try,
 // which will catch any spawned panic. Try can be called any number of times,
 // from any number of goroutines. Once all calls to Try have completed, you can
-// get the value of the first panic (if any) with Recovered(), or you can just
-// propagate the panic (re-panic) with Repanic().
+// get the first recovered value stored (if any) with Recovered(), or you can
+// re-panic it with Repanic().
 type Catcher struct {
 	recovered atomic.Pointer[Recovered]
 }
 
 // Try executes f, catching any panic it might spawn. It is safe
 // to call from multiple goroutines simultaneously.
+//
+// Note that f must not call runtime.Goexit. Like panic(nil), Goexit
+// is recorded as a recovered panic since it cannot be distinguished
+// from a nil panic while unwinding.
 func (p *Catcher) Try(f func()) {
-	defer p.tryRecover()
+	completed := false
+	defer p.tryRecover(&completed)
 	f()
+	completed = true
 }
 
-func (p *Catcher) tryRecover() {
-	if val := recover(); val != nil {
-		rp := NewRecovered(1, val)
-		p.recovered.CompareAndSwap(nil, &rp)
+func (p *Catcher) tryRecover(completed *bool) {
+	if *completed {
+		return
 	}
+
+	val := recover()
+	rp := NewRecovered(1, val)
+	p.recovered.CompareAndSwap(nil, &rp)
 }
 
 // Repanic panics if any calls to Try caught a panic. It will panic with the
-// value of the first panic caught, wrapped in a panics.Recovered with caller
+// first recovered value stored, wrapped in a panics.Recovered with caller
 // information.
 func (p *Catcher) Repanic() {
 	if val := p.Recovered(); val != nil {
@@ -39,8 +48,8 @@ func (p *Catcher) Repanic() {
 	}
 }
 
-// Recovered returns the value of the first panic caught by Try, or nil if
-// no calls to Try panicked.
+// Recovered returns the first recovered value stored by Try, or nil if no calls
+// to Try panicked.
 func (p *Catcher) Recovered() *Recovered {
 	return p.recovered.Load()
 }
@@ -48,11 +57,19 @@ func (p *Catcher) Recovered() *Recovered {
 // NewRecovered creates a panics.Recovered from a panic value and a collected
 // stacktrace. The skip parameter allows the caller to skip stack frames when
 // collecting the stacktrace. Calling with a skip of 0 means include the call to
-// NewRecovered in the stacktrace.
+// NewRecovered in the stacktrace. A negative skip panics.
 func NewRecovered(skip int, value any) Recovered {
-	// 64 frames should be plenty
-	var callers [64]uintptr
-	n := runtime.Callers(skip+1, callers[:])
+	if skip < 0 {
+		panic("panics: negative skip")
+	}
+
+	callers := make([]uintptr, 32)
+	n := runtime.Callers(skip+1, callers)
+	for n == len(callers) {
+		callers = make([]uintptr, len(callers)*2)
+		n = runtime.Callers(skip+1, callers)
+	}
+
 	return Recovered{
 		Value:   value,
 		Callers: callers[:n],
@@ -75,6 +92,9 @@ type Recovered struct {
 
 // String renders a human-readable formatting of the panic.
 func (p *Recovered) String() string {
+	if p == nil {
+		return "<nil>"
+	}
 	return fmt.Sprintf("panic: %v\nstacktrace:\n%s\n", p.Value, p.Stack)
 }
 

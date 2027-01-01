@@ -127,21 +127,44 @@ func TestCatcher(t *testing.T) {
 		t.Parallel()
 		var wg sync.WaitGroup
 		var pc panics.Catcher
+		start := make(chan struct{})
+		values := make([]string, 100)
 		for i := 0; i < 100; i++ {
 			i := i
+			values[i] = fmt.Sprintf("panic-%d", i)
 			wg.Add(1)
-			func() {
+			go func() {
 				defer wg.Done()
 				pc.Try(func() {
-					if i == 50 {
-						panic("50")
-					}
-
+					<-start
+					panic(values[i])
 				})
 			}()
 		}
+		close(start)
 		wg.Wait()
-		require.Equal(t, "50", pc.Recovered().Value)
+		require.NotNil(t, pc.Recovered())
+		require.Contains(t, values, pc.Recovered().Value)
+	})
+
+	t.Run("panic nil is recovered", func(t *testing.T) {
+		t.Parallel()
+		var pc panics.Catcher
+		pc.Try(func() { panic(nil) })
+		require.NotNil(t, pc.Recovered())
+	})
+
+	t.Run("goexit is recovered like a nil panic", func(t *testing.T) {
+		t.Parallel()
+		var pc panics.Catcher
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pc.Try(func() { runtime.Goexit() })
+		}()
+		wg.Wait()
+		require.NotNil(t, pc.Recovered())
 	})
 }
 
@@ -168,4 +191,32 @@ func TestRecoveredAsError(t *testing.T) {
 		err := fn()
 		assert.NotNil(t, err)
 	})
+}
+
+func TestRecoveredStringNilReceiver(t *testing.T) {
+	t.Parallel()
+	var recovered *panics.Recovered
+	require.Equal(t, "<nil>", recovered.String())
+}
+
+func TestNewRecoveredDeepStack(t *testing.T) {
+	t.Parallel()
+
+	var pc panics.Catcher
+	var descend func(int)
+	descend = func(depth int) {
+		if depth == 0 {
+			pc.Try(func() { panic("deep stack") })
+			return
+		}
+		descend(depth - 1)
+	}
+
+	descend(128)
+	require.Greater(t, len(pc.Recovered().Callers), 64)
+}
+
+func TestNewRecoveredRejectsNegativeSkip(t *testing.T) {
+	t.Parallel()
+	require.Panics(t, func() { panics.NewRecovered(-1, "panic") })
 }

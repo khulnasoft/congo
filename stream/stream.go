@@ -25,7 +25,8 @@ func New() *Stream {
 // order the tasks were submitted.
 //
 // Once all your tasks have been submitted, Wait() must be called to clean up
-// running goroutines and propagate any panics.
+// running goroutines and propagate any panics. A Stream can be reused after
+// Wait() returns.
 //
 // In the case of panic during execution of a task or a callback, all other
 // tasks and callbacks will still execute. The panic will be propagated to the
@@ -87,7 +88,8 @@ func (s *Stream) Go(f Task) {
 }
 
 // Wait signals to the stream that all tasks have been submitted. Wait will
-// not return until all tasks and callbacks have been run.
+// not return until all tasks and callbacks have been run. The Stream can be
+// reused after Wait returns.
 func (s *Stream) Wait() {
 	s.init()
 
@@ -95,6 +97,11 @@ func (s *Stream) Wait() {
 	// that one of the tasks panics and is propagated up by s.pool.Wait().
 	defer func() {
 		close(s.queue)
+		defer func() {
+			s.queue = nil
+			s.callbackerHandle = congo.WaitGroup{}
+			s.initOnce = sync.Once{}
+		}()
 		s.callbackerHandle.Wait()
 	}()
 
@@ -102,6 +109,8 @@ func (s *Stream) Wait() {
 	s.pool.Wait()
 }
 
+// WithMaxGoroutines limits the number of tasks that can execute concurrently.
+// It must be called before the first task is submitted.
 func (s *Stream) WithMaxGoroutines(n int) *Stream {
 	s.pool.WithMaxGoroutines(n)
 	return s
